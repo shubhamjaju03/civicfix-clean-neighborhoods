@@ -37,6 +37,7 @@ with sync_playwright() as engine:
 
     go("/")
     expect(page.locator("article")).to_have_count(9)
+    expect(page.locator("article").filter(has_text="Open manhole").locator(".cardEnd b")).to_have_text("75")
     shot("desktop")
     page.screenshot(path=output/"cover.png")
     for width in [320, 390, 768, 1024, 1440]:

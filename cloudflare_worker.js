@@ -1,7 +1,8 @@
 import seed from './backend/neighborhood.json' with { type: 'json' }
 import { makeReport, csv, mutate, categories, validGPS, nearby } from './frontend/src/scenario.mjs'
 
-const issues = seed.map(row => makeReport(row))
+// Workers expose the request clock only during a request.
+let sampleBoard
 const mission = { country: 'India', state: 'Delhi', city: 'Nivora City', wards: [{ id: 'W-01', name: 'Green Park', score: 91, open: 8, resolved: 142, rate: 94, response_hours: 11, repeat_sites: 2, volunteers: 38, trend:[72,76,80,84,88,91] }, { id: 'W-02', name: 'Shanti Nagar', score: 78, open: 23, resolved: 118, rate: 82, response_hours: 19, repeat_sites: 6, volunteers: 24, trend:[69,70,72,74,76,78] }, { id: 'W-03', name: 'Riverfront', score: 66, open: 41, resolved: 96, rate: 71, response_hours: 31, repeat_sites: 11, volunteers: 17, trend:[74,72,71,69,67,66] }], critical_alerts: ['Open manhole reported near Shanti Nagar', 'Drainage SLA breached in Shanti Nagar', 'Repeated dumping hotspot detected at Ward W-03'], prevention: [{ location: 'Riverfront Market', pattern: 'Garbage dumping repeated 9 times', recommendation: 'Add covered bin + evening pickup route' }, { location: 'Shanti Nagar Block C', pattern: 'Drainage blockage repeated 4 times', recommendation: 'Schedule permanent engineering inspection' }] }
 const users = { 'admin@civicfix.demo': ['admin123', 'admin'], 'volunteer@civicfix.demo': ['volunteer123', 'volunteer'], 'officer@civicfix.demo': ['officer123', 'field_officer'], 'manager@civicfix.demo': ['manager123', 'department_manager'], 'finance@civicfix.demo': ['finance123', 'finance_officer'], 'moderator@civicfix.demo': ['moderator123', 'moderator'], 'auditor@civicfix.demo': ['auditor123', 'auditor'] }
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
@@ -9,6 +10,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 async function handle(request, env) {
     const url = new URL(request.url)
     if (url.pathname.startsWith('/api/')) {
+      const issues = sampleBoard ??= seed.map(row => makeReport(row))
       if (url.pathname === '/api/health') return json({ status: 'ok', mode: 'Cloudflare demo', service: 'CivicFix' })
       if (url.pathname === '/api/issues' && request.method === 'GET') { const category = url.searchParams.get('category'); return json(issues.filter(x => !category || category === 'All' || x.category === category)) }
       // API mutations are previews. Only the visitor's browser retains changes.

@@ -23,6 +23,22 @@ export async function getBoard() {
   const saved = demo && stored(reportKey)
   const items = Array.isArray(saved) ? saved : await api('issues')
   if (!Array.isArray(items)) throw Error('Could not load reports.')
+  // Some first-run Worker fixtures used the Unix epoch. Rebase those dates only.
+  if (demo && items.some(i=>i.id<1000 && Date.parse(i.created_at)<0)) {
+    const fresh=await api('issues')
+    for(const item of items){
+      const seed=fresh.find(i=>i.id===item.id)
+      if(!seed || Date.parse(item.created_at)>=0)continue
+      const offset=Date.parse(seed.created_at)-Date.parse(item.created_at)
+      item.created_at=seed.created_at
+      item.sla_due_at=seed.sla_due_at
+      for (const event of item.timeline) {
+        const ms=Date.parse(event.created_at)
+        if(ms<0)event.created_at=new Date(ms+offset).toISOString()
+      }
+    }
+    save(reportKey,items)
+  }
   if (demo && !Array.isArray(saved)) save(reportKey, items)
   return demo ? items.map(i=>measure(i)) : items
 }

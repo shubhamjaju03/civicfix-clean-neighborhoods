@@ -27,6 +27,7 @@ test('Worker returns a clean scenario for each viewer',async()=>{
   const call = (path,options)=>worker.fetch(new Request('https://test.invalid/api/'+path,options),{})
   const list = await (await call('issues')).json()
   assert.equal(list.length,9)
+  assert.ok(list.every(row=>Date.parse(row.created_at)>Date.now()-5*86400000))
   assert.equal(new Set(list.map(x=>x.category)).size,6)
   const updated=await (await call('issues/1/confirm',{method:'POST'})).json()
   assert.equal(updated.confirmations,list[0].confirmations+1)
