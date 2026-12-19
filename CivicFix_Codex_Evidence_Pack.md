@@ -11,7 +11,7 @@
 | Field | Value |
 |---|---|
 | Project title | CivicFix — Clean Neighborhoods, Better Cities |
-| GitHub repository | To be added after public repository creation |
+| GitHub repository | https://github.com/shubhamjaju03/civicfix-clean-neighborhoods |
 | Live URL / runnable release | https://civicfix-clean-neighborhoods.nivora-ledger-shubham.workers.dev |
 | Workshop attendance date | To be entered from the workshop registration record |
 
