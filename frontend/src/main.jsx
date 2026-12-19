@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Award, BarChart3, Camera, CheckCircle2, Download, Globe2, LayoutDashboard, List, LogIn, Map, MapPin, MessageCircle, Moon, Navigation, Plus, ShieldCheck, Sun, Target, ThumbsUp, Wallet, WifiOff, X } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
