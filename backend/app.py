@@ -26,6 +26,7 @@ CITY_MONTHLY_REWARD_BUDGET = 5000
 app = Flask(__name__)
 app.secret_key = os.environ.get("CIVICFIX_SECRET_KEY", "demo-only-secret-change-before-production")
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("CIVICFIX_HTTPS", "0") == "1", MAX_CONTENT_LENGTH=10 * 1024 * 1024)
+app.permanent_session_lifetime = timedelta(days=7)
 CORS(app, origins=os.environ.get("CIVICFIX_ALLOWED_ORIGIN", "http://localhost:5173"), supports_credentials=True)
 
 
@@ -227,6 +228,7 @@ def login():
     user = DEMO_USERS.get(data.get("email"))
     if not user or not check_password_hash(user["password_hash"], data.get("password", "")):
         return jsonify({"error": "Use one of the demo accounts shown on the sign-in screen."}), 401
+    session.permanent = True
     session["user"] = {"email": data["email"], "role": user["role"], "name": user["name"]}
     return jsonify(session["user"])
 
