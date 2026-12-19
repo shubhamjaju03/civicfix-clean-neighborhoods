@@ -1,0 +1,9 @@
+{
+  "name": "CivicFix Community Hub",
+  "short_name": "CivicFix",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8f5",
+  "theme_color": "#226b4b",
+  "icons": []
+}

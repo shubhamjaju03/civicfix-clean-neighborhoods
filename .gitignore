@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+backend/civicfix.db
+backend/uploads/*
+!backend/uploads/.gitkeep
+frontend/node_modules/
+frontend/dist/
+.venv/
+.venv-workers/
+.wrangler/
