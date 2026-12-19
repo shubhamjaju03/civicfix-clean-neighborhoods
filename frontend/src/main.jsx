@@ -13,7 +13,7 @@ const colors = { Pothole: 'orange', Streetlight: 'purple', Garbage: 'green', Wat
 const markerIcon = new L.Icon({ iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png', iconSize: [25, 41], iconAnchor: [12, 41] })
 
 function App() {
-  const [issues, setIssues] = useState([]), [filter, setFilter] = useState('All')
+  const [issues, setIssues] = useState([]), [filter, setFilter] = useState(() => { const slug = window.location.pathname.startsWith('/issues/') ? window.location.pathname.split('/issues/')[1] : ''; return categories.find(item => item.toLowerCase().replaceAll(' ', '-') === slug) || 'All' })
   const [showForm, setShowForm] = useState(window.location.pathname === '/report'), [selected, setSelected] = useState(null)
   const [showRewards, setShowRewards] = useState(window.location.pathname === '/rewards')
   const [admin, setAdmin] = useState(window.location.pathname === '/operations'), [dark, setDark] = useState(false), [mapMode, setMapMode] = useState(window.location.pathname === '/map'), [user, setUser] = useState(null), [showLogin, setShowLogin] = useState(window.location.pathname === '/sign-in'), [showPublic, setShowPublic] = useState(window.location.pathname === '/public-impact'), [showMission, setShowMission] = useState(window.location.pathname === '/mission-control'), [online, setOnline] = useState(navigator.onLine)

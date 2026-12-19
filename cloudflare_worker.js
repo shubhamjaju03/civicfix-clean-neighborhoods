@@ -24,7 +24,9 @@ export default {
       if (url.pathname === '/api/rewards/redeem') return json({ status: 'Pending admin approval', points: 100, amount_inr: 10 })
       return json({ error: 'Demo API route not implemented' }, 404)
     }
-    const asset = await env.ASSETS.fetch(request)
+    const isSpaRoute = url.pathname !== '/' && !url.pathname.includes('.')
+    const assetRequest = isSpaRoute ? new Request(new URL('/', request.url), request) : request
+    const asset = await env.ASSETS.fetch(assetRequest)
     if (asset.status !== 404) return asset
     return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request))
   }
