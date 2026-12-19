@@ -1,72 +1,58 @@
 # CivicFix
 
-Transparent community reporting for potholes, broken lights, garbage, and water issues.
+**Clean Neighborhoods, Better Cities**
 
-CivicFix is a focused React + Flask MVP. Residents submit a problem, neighbors confirm it, and an explainable score helps a coordinator decide what needs attention first.
+A mobile-first civic reporting demo for the Build with Codex challenge. Residents can report a problem without signing in, find nearby reports, follow repairs and see why an issue has a particular priority.
 
-## Included in the current build
+[Open the demo](https://civicfix-clean-neighborhoods.nivora-ledger-shubham.workers.dev/) · [Public evidence](CivicFix_Codex_Evidence_Pack.md)
 
-- Citizen reporting with severity, anonymous mode, GPS capture, and image/video upload
-- Explainable priority scoring and duplicate-report suggestions
-- Community confirmations, comments, status timeline, and audit history
-- Responsive citizen UI with dark mode, map/list mode, filters, and issue details
-- Operations dashboard with resolution rate, status breakdown, location hotspots, and CSV export
-- Flask validation, SQLite persistence, REST endpoints, media serving, and automated tests
-- OpenStreetMap/Leaflet map, generated PDF complaint receipts, demo notification queue, role-based demo auth, installable PWA shell, scheduled summary worker, and explainable AI inspection endpoint
+## Try the demo
 
-## Demo accounts
+1. Open **Report an issue**, select **Try a sample report** and submit. The report gets an ID and a printable timeline.
+2. On the issue board, open **Safety** and inspect **Open manhole near the crossing** (CF-0003). Check its map location and score.
+3. Use **Sign in** and expand **View demo accounts**. As the volunteer, open CF-0003, simulate check-in, choose four witnesses and a pre-existing finding. Record verification.
+4. Sign out and sign in as the officer. Open CF-0003, enter a reason, start work, enter a closing reason and mark it resolved. Observe the timeline and 40 eligible points with the original five confirmations.
+5. Explore **Public impact**, then compare wards in **Mission control**. Use **Reset demo** in the footer to start again.
 
-- Resident: `resident@civicfix.demo` / `resident123`
-- Coordinator: `admin@civicfix.demo` / `admin123`
-- Volunteer: `volunteer@civicfix.demo` / `volunteer123`
+The hosted experience uses the React production bundle and a Cloudflare Worker. All accounts, sample balances, location names and statistics are fictional. The browser stores a private copy of the board, sessions and practice actions in local storage. A reset clears that copy. Changes are visible in this browser only. Seed links work on another device with their original state. The Worker serves fixtures and previews. It has no shared writable database. Hosted staff roles simulate permissions in the client. Use only dummy text. The sample wallet and citywide statistics are independent examples. The demo never sends money or dispatches a real city team.
 
-These are intentionally demo-only credentials and must be replaced before production use.
+## Run the Python version
 
-## Reward integrity
-
-Rewards are not granted for submitting a report. A report must be independently resolved by a coordinator and receive at least two community confirmations before it contributes points. This reduces incentives to create or move waste just to earn money. Reward requests are subject to verification, fair-use controls, and the city's available programme budget.
-
-## Run locally
-
-### API
+Use Python 3.12 and Node.js 24. From the repository root in PowerShell:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements.txt
 python backend/app.py
 ```
 
-The API runs at `http://localhost:5000`.
-
-## Live demo
-
-Cloudflare demo: https://civicfix-clean-neighborhoods.nivora-ledger-shubham.workers.dev
-
-The live demo uses presentation-safe dummy data and a Cloudflare edge API. The local runnable release uses the full React + Flask implementation described above.
-
-### Frontend
+In another terminal:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-The frontend runs at `http://localhost:5173` and proxies `/api` to Flask.
+Open http://localhost:5173. Vite proxies the API to Flask on port 5000. SQLite seeds a new database once. Existing databases retain their records. Use dummy contact details. GPS and camera require browser permission and a secure context such as localhost or HTTPS. A draft saves title, description, category and severity on this device. It excludes photos, contacts and coordinates. Submit manually after reconnecting.
 
-## Priority score
+Flask uses a generated signing key by default. Provide a private stable CIVICFIX_SECRET_KEY through the environment to keep seven-day sessions across restarts. Use CIVICFIX_HTTPS=1 behind HTTPS. Local roles enforce workflow rules on the server. The status path is Reported, Verified, In Progress, Resolved. A field visit records four or five witnesses. Eligibility requires resolution, a pre-existing finding and at least two confirmations. Session-level vote limits are a demonstration safeguard. Additional identity verification, deployment hardening and privacy review would be needed for municipal use.
 
-Each report displays its score and the factors behind it:
+Priority adds 10 points per severity level, five per confirmation and one per day since reporting up to 30 days. This is a triage score. It can exceed 100. External messaging, image classification and financial settlement are simulated.
 
-`severity (1–5) × 10 + confirmations × 5 + age in days (capped at 30)`
+## Verification
 
-This is a triage aid, not an official government decision or emergency service.
+```powershell
+python -m pytest -q
+node --test tests/scenario.test.mjs
+npm --prefix frontend ci
+npm --prefix frontend run build
+python -m pip install playwright
+python -m playwright install chromium
+python tests/browser_smoke.py
+```
 
-## Roadmap
+The browser check starts a loopback preview of the bundled Worker and UI. It tests Chromium at five viewport widths and blocks third-party tile requests. To inspect the built app yourself, run `node tests/preview.mjs` and open the printed URL. The GitHub Actions workflow repeats these checks on pushes and pull requests.
 
-- Add authenticated coordinator accounts
-- Add image upload and moderation
-- Add duplicate detection using geospatial distance
-- Add OpenStreetMap/Leaflet map view
-- Deploy the API and frontend with CI tests
+The production build uses the sandbox by default. Use the development server for the full Flask workflows. Keep the browser transcript, generated submission PDF, uploaded photos, local database and credentials out of version control.

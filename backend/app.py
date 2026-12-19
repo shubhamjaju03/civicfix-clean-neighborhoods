@@ -1,6 +1,8 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import csv
+import json
+from textwrap import wrap
 import io
 import sqlite3
 import threading
@@ -24,8 +26,8 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 CITY_MONTHLY_REWARD_BUDGET = 5000
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("CIVICFIX_SECRET_KEY", "demo-only-secret-change-before-production")
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("CIVICFIX_HTTPS", "0") == "1", MAX_CONTENT_LENGTH=10 * 1024 * 1024)
+app.secret_key = os.environ.get("CIVICFIX_SECRET_KEY") or secrets.token_hex(32)
+app.config.update(SESSION_REFRESH_EACH_REQUEST=False, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("CIVICFIX_HTTPS", "0") == "1", MAX_CONTENT_LENGTH=10 * 1024 * 1024)
 app.permanent_session_lifetime = timedelta(days=7)
 CORS(app, origins=os.environ.get("CIVICFIX_ALLOWED_ORIGIN", "http://localhost:5173"), supports_credentials=True)
 
@@ -142,18 +144,36 @@ def init_db():
                 db.execute(f"ALTER TABLE issues ADD COLUMN {column} {definition}")
             except sqlite3.OperationalError:
                 pass
+        db.execute("""CREATE TABLE IF NOT EXISTS votes (
+            issue_id INTEGER NOT NULL, browser TEXT NOT NULL, PRIMARY KEY (issue_id, browser)
+        )""")
         if db.execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 0:
-            now = datetime.now(timezone.utc).isoformat()
-            db.executemany(
-                """INSERT INTO issues
-                    (title, description, category, location, reporter_name, reporter_mobile, severity, status, confirmations, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [
-                ("Large pothole near Gate 2", "Two-wheelers are swerving into the bus lane.", "Pothole", "North Gate", "Aarav Sharma", "9876543210", 4, "Verified", 8, now),
-                    ("Streetlight out on Library Road", "The path is very dark after 8 PM.", "Streetlight", "Library Road", "Meera Singh", "9876543211", 5, "In Progress", 12, now),
-                    ("Overflowing bin beside cafeteria", "Waste is spilling onto the walkway.", "Garbage", "Main Cafeteria", "Rohan Verma", "9876543212", 3, "Reported", 5, now),
-                ],
-            )
+            seed_neighborhood(db)
+
+
+def seed_neighborhood(db):
+    now = datetime.now(timezone.utc)
+    for row in json.loads((BASE_DIR / "neighborhood.json").read_text(encoding="utf-8")):
+        policy = ISSUE_CATALOG[row["category"]]
+        created = now - timedelta(hours=row["hours"])
+        checked = row["status"] != "Reported"
+        db.execute("""INSERT INTO issues
+            (id,title,description,category,location,latitude,longitude,reporter_name,reporter_mobile,
+             severity,status,confirmations,created_at,department,sla_due_at,field_verified,
+             witness_count,preexisting_status)
+            VALUES (:id,:title,:description,:category,:location,:latitude,:longitude,'Demo','0000000000',
+             :severity,:status,:confirmations,:created,:department,:due,:checked,:witnesses,:finding)""",
+            {**row, "created": created.isoformat(), "department": policy["department"],
+             "due": (created + timedelta(hours=policy["sla_hours"])).isoformat(),
+             "checked": checked, "witnesses": 4 if checked else 0,
+             "finding": "pre_existing" if checked else None})
+        for step, status in enumerate(("Reported", "Verified", "In Progress", "Resolved")):
+            stamp = (created + timedelta(hours=step)).isoformat()
+            db.execute("INSERT INTO audit_log (issue_id,action,detail,created_at) VALUES (?,?,?,?)",
+                       (row["id"], status, policy["department"], stamp))
+            if status == row["status"]:
+                break
+
 
 
 def score(issue):
@@ -163,14 +183,17 @@ def score(issue):
 
 
 def serialize(issue):
-    item = dict(issue)
-    item["media_url"] = f"/uploads/{item['media_name']}" if item.get("media_name") else None
-    item["reporter"] = {"name": item.get("reporter_name"), "mobile": item.get("reporter_mobile")}
-    item["coordinates"] = {"latitude": item.get("latitude"), "longitude": item.get("longitude")}
-    item["evidence"] = {"before": f"/uploads/{item['media_name']}" if item.get("media_name") else None, "after": f"/uploads/{item['after_media_name']}" if item.get("after_media_name") else None}
-    item["risk"] = {"score": item.get("risk_score", 0), "reason": item.get("risk_reason")}
-    item["field_verification"] = {"verified": bool(item.get("field_verified")), "verified_by": item.get("verified_by"), "verified_at": item.get("verified_at"), "witness_count": item.get("witness_count", 0), "preexisting_status": item.get("preexisting_status"), "notes": item.get("verification_notes")}
-    item["sla"] = {"department": item.get("department"), "assigned_to": item.get("assigned_to"), "due_at": item.get("sla_due_at"), "breached": bool(item.get("sla_breached"))}
+    # Build the public projection from an allowlist, including for authenticated readers.
+    keys = ("id", "title", "description", "category", "location", "latitude", "longitude",
+            "severity", "status", "confirmations", "created_at", "department", "sla_due_at")
+    item = {key: issue[key] for key in keys}
+    item["coordinates"] = {k: issue[k] for k in ("latitude", "longitude")}
+    item["field_verification"] = {"verified": bool(issue["field_verified"]),
+                                  "witness_count": issue["witness_count"]}
+    due = item["sla_due_at"]
+    item["sla"] = {"department": issue["department"], "due_at": due,
+                   "breached": bool(due and datetime.fromisoformat(due) < datetime.now(timezone.utc)
+                                    and issue["status"] != "Resolved")}
     item["reward_points"] = issue_points(issue)
     item["reward_badge"] = "Civic Champion" if item["reward_points"] >= 100 else "Community Reporter"
     item["priority"] = score(item)
@@ -181,7 +204,7 @@ def serialize(issue):
     }
     with connect_db() as db:
         item["comments"] = [dict(row) for row in db.execute("SELECT * FROM comments WHERE issue_id = ? ORDER BY created_at", (item["id"],)).fetchall()]
-        item["timeline"] = [dict(row) for row in db.execute("SELECT action, detail, created_at FROM audit_log WHERE issue_id = ? ORDER BY created_at", (item["id"],)).fetchall()]
+        item["timeline"] = [dict(row) for row in db.execute("SELECT action, CASE WHEN action IN ('Reported','Confirmed','Commented') THEN detail ELSE '' END AS detail, created_at FROM audit_log WHERE issue_id = ? AND action != 'QR issued' ORDER BY created_at", (item["id"],)).fetchall()]
     return item
 
 
@@ -225,9 +248,11 @@ def queue_notification(channel, recipient, subject, body):
 @app.post("/api/auth/login")
 def login():
     data = request.get_json(silent=True) or {}
-    user = DEMO_USERS.get(data.get("email"))
+    if not isinstance(data, dict) or not isinstance(data.get("password"), str):
+        return jsonify({"error": "Please enter your demo credentials."}), 400
+    user = DEMO_USERS.get(str(data.get("email")))
     if not user or not check_password_hash(user["password_hash"], data.get("password", "")):
-        return jsonify({"error": "Use one of the demo accounts shown on the sign-in screen."}), 401
+        return jsonify({"error": "Check your demo email and password."}), 401
     session.permanent = True
     session["user"] = {"email": data["email"], "role": user["role"], "name": user["name"]}
     return jsonify(session["user"])
@@ -261,14 +286,20 @@ def issue_pdf(issue_id):
     document.drawString(54, 762, "Community issue complaint report")
     document.setFillColorRGB(0.08, 0.15, 0.11)
     document.setFont("Helvetica-Bold", 17)
-    document.drawString(54, 710, issue["title"])
-    y = 680
+    y = 710
+    for line in wrap(issue["title"], 43):
+        document.drawString(54, y, line)
+        y -= 22
+    y -= 10
     document.setFont("Helvetica", 11)
     for label, value in (("Category", issue["category"]), ("Location", issue["location"]), ("Status", issue["status"]), ("Severity", f"{issue['severity']}/5"), ("Priority score", str(score(issue))), ("Confirmations", str(issue["confirmations"])), ("Reported", issue["created_at"])):
         document.setFont("Helvetica-Bold", 10); document.drawString(54, y, f"{label}:")
         document.setFont("Helvetica", 10); document.drawString(145, y, value); y -= 22
     document.setFont("Helvetica-Bold", 11); document.drawString(54, y - 10, "Description")
-    document.setFont("Helvetica", 11); document.drawString(54, y - 30, issue["description"][:160])
+    document.setFont("Helvetica", 11)
+    for line in wrap(issue["description"], 74):
+        y -= 18
+        document.drawString(54, y - 12, line)
     document.setFont("Helvetica-Oblique", 9); document.setFillColorRGB(0.4, 0.45, 0.42)
     document.drawString(54, 60, "Generated by CivicFix demo • Priority is an explainable triage aid")
     document.save(); buffer.seek(0)
@@ -315,7 +346,7 @@ def inspect_media():
 
 def background_summary_worker():
     while True:
-        time.sleep(24 * 60 * 60)
+        time.sleep(7 * 24 * 60 * 60)
         with app.app_context():
             with connect_db() as db:
                 total = db.execute("SELECT COUNT(*) FROM issues").fetchone()[0]
@@ -361,6 +392,7 @@ def health():
 
 
 @app.get("/uploads/<path:filename>")
+@require_role({"admin", "field_officer", "moderator"})
 def uploaded_media(filename):
     return send_from_directory(UPLOAD_DIR, filename)
 
@@ -387,9 +419,9 @@ def list_issues():
 def create_issue():
     data = request.get_json(silent=True) or request.form.to_dict()
     required = ["title", "description", "category", "reporter_name", "reporter_mobile", "severity", "latitude", "longitude"]
-    if any(not data.get(field) for field in required):
+    if not isinstance(data, dict) or any(data.get(field) is None or not str(data[field]).strip() for field in required):
         return jsonify({"error": "All issue fields are required."}), 400
-    if data["category"] not in CATEGORIES:
+    if not isinstance(data["category"], str) or data["category"] not in CATEGORIES:
         return jsonify({"error": "Unsupported issue category."}), 400
     try:
         severity = int(data["severity"])
@@ -398,7 +430,7 @@ def create_issue():
     if severity not in range(1, 6):
         return jsonify({"error": "Severity must be a number from 1 to 5."}), 400
     mobile = str(data["reporter_mobile"]).strip()
-    if len(mobile) < 7 or len(mobile) > 20:
+    if not mobile.isascii() or not mobile.isdigit() or len(mobile) != 10:
         return jsonify({"error": "Please provide a valid reporter mobile number."}), 400
     try:
         latitude, longitude = float(data["latitude"]), float(data["longitude"])
@@ -510,7 +542,7 @@ def assign_issue(issue_id):
     if department not in DEPARTMENTS or not assignee:
         return jsonify({"error": "A valid department and assignee are required."}), 400
     with connect_db() as db:
-        result = db.execute("UPDATE issues SET department = ?, assigned_to = ?, status = CASE WHEN status = 'Reported' THEN 'Verified' ELSE status END WHERE id = ?", (department, assignee, issue_id))
+        result = db.execute("UPDATE issues SET department = ?, assigned_to = ? WHERE id = ? AND status != 'Resolved'", (department, assignee, issue_id))
         if result.rowcount == 0:
             return jsonify({"error": "Issue not found."}), 404
     log_event(issue_id, "Assigned", f"Assigned to {department} / {assignee}")
@@ -522,16 +554,19 @@ def assign_issue(issue_id):
 def transition_issue(issue_id):
     data = request.get_json(silent=True) or {}
     target = data.get("status")
-    allowed = {"Reported": {"Verified"}, "Verified": {"In Progress"}, "In Progress": {"Resolved"}, "Resolved": set()}
+    allowed = {"Reported": set(), "Verified": {"In Progress"}, "In Progress": {"Resolved"}, "Resolved": set()}
     with connect_db() as db:
         issue = db.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
         if not issue:
             return jsonify({"error": "Issue not found."}), 404
-        if target not in allowed.get(issue["status"], set()):
+        if not isinstance(target, str) or target not in allowed.get(issue["status"], set()):
             return jsonify({"error": f"Cannot move {issue['status']} directly to {target}."}), 409
         if target == "Resolved" and not issue["field_verified"]:
             return jsonify({"error": "On-location field verification is required before resolution."}), 400
-        db.execute("UPDATE issues SET status = ? WHERE id = ?", (target, issue_id))
+        changed = db.execute("UPDATE issues SET status = ? WHERE id = ? AND status = ?",
+                             (target, issue_id, issue["status"]))
+        if not changed.rowcount:
+            return jsonify({"error": "Report changed. Refresh the queue."}), 409
     log_event(issue_id, target, str(data.get("reason", "Workflow transition"))[:300])
     return get_issue(issue_id)
 
@@ -556,12 +591,13 @@ def work_queue():
 def redemption_decision(redemption_id):
     data = request.get_json(silent=True) or {}
     status = data.get("status")
-    if status not in {"Approved", "Rejected", "Paid"}:
+    if status not in ("Approved", "Rejected", "Paid"):
         return jsonify({"error": "Decision must be Approved, Rejected, or Paid."}), 400
     with connect_db() as db:
-        result = db.execute("UPDATE redemptions SET status = ? WHERE id = ?", (status, redemption_id))
+        previous = "Approved" if status == "Paid" else "Pending"
+        result = db.execute("UPDATE redemptions SET status = ? WHERE id = ? AND status = ?", (status, redemption_id, previous))
         if result.rowcount == 0:
-            return jsonify({"error": "Redemption not found."}), 404
+            return jsonify({"error": "Invalid or repeated decision."}), 409
     return jsonify({"status": status, "redemption_id": redemption_id})
 
 
@@ -580,6 +616,7 @@ def add_comment(issue_id):
 
 
 @app.get("/api/admin/overview")
+@require_role({"admin","volunteer","field_officer","finance_officer","moderator","department_manager","auditor"})
 def admin_overview():
     with connect_db() as db:
         rows = db.execute("SELECT * FROM issues").fetchall()
@@ -612,7 +649,7 @@ def rewards():
     points = sum(issue_points(row) for row in rows)
     with connect_db() as db:
         redeemed = db.execute("SELECT COALESCE(SUM(points), 0) FROM redemptions WHERE reporter_mobile = ? AND status != 'Rejected'", (mobile,)).fetchone()[0]
-        history = [dict(row) for row in db.execute("SELECT * FROM redemptions WHERE reporter_mobile = ? ORDER BY created_at DESC", (mobile,)).fetchall()]
+        history = [dict(row) for row in db.execute("SELECT points, amount_inr, status, created_at FROM redemptions WHERE reporter_mobile = ? ORDER BY created_at DESC", (mobile,)).fetchall()]
     available = max(0, points - redeemed)
     return jsonify({"points": points, "redeemed_points": redeemed, "available_points": available, "available_inr": available // 10, "reports": len(rows), "badge": "Civic Champion" if points >= 100 else "Community Reporter", "next_badge_at": max(0, 100 - points), "history": history})
 
@@ -637,6 +674,7 @@ def redeem_rewards():
     if points < 100 or points % 10:
         return jsonify({"error": "Minimum redemption is 100 points, in multiples of 10."}), 400
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
         rows = db.execute("SELECT * FROM issues WHERE reporter_mobile = ?", (mobile,)).fetchall()
         earned = sum(issue_points(row) for row in rows)
         used = db.execute("SELECT COALESCE(SUM(points), 0) FROM redemptions WHERE reporter_mobile = ? AND status != 'Rejected'", (mobile,)).fetchone()[0]
@@ -661,16 +699,21 @@ def resolution_evidence(issue_id):
     extension = media.filename.rsplit(".", 1)[-1].lower() if "." in media.filename else ""
     if extension not in {"png", "jpg", "jpeg", "webp", "mp4", "mov", "webm"}:
         return jsonify({"error": "Unsupported evidence type."}), 400
+    with connect_db() as db:
+        issue = db.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
+    if not issue:
+        return jsonify({"error": "Issue not found."}), 404
+    if issue["status"] != "In Progress" or not issue["field_verified"] or issue["after_media_name"]:
+        return jsonify({"error": "A verified, active repair is required."}), 409
     UPLOAD_DIR.mkdir(exist_ok=True)
     filename = f"after-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}-{secure_filename(media.filename)}"
     media.save(UPLOAD_DIR / filename)
     with connect_db() as db:
-        if not db.execute("SELECT field_verified FROM issues WHERE id = ?", (issue_id,)).fetchone()[0]:
-            return jsonify({"error": "Complete on-location field verification before attaching resolution evidence."}), 400
-        result = db.execute("UPDATE issues SET after_media_name = ?, status = 'Resolved' WHERE id = ?", (filename, issue_id))
-        if result.rowcount == 0:
-            return jsonify({"error": "Issue not found."}), 404
-    log_event(issue_id, "Resolved", "Coordinator attached before/after resolution evidence")
+        result = db.execute("UPDATE issues SET after_media_name = ? WHERE id = ? AND status = 'In Progress' AND after_media_name IS NULL", (filename, issue_id))
+        if not result.rowcount:
+            (UPLOAD_DIR / filename).unlink(missing_ok=True)
+            return jsonify({"error": "The repair was already updated."}), 409
+    log_event(issue_id, "Evidence attached", "After photo received for review")
     return get_issue(issue_id)
 
 
@@ -688,15 +731,21 @@ def field_verify(issue_id):
     except (TypeError, ValueError):
         witness_count = 0
     preexisting_status = data.get("preexisting_status")
-    if witness_count < 4:
-        return jsonify({"error": "Record anonymous feedback from at least four local witnesses."}), 400
+    if not (-90 <= check_lat <= 90 and -180 <= check_lon <= 180):
+        return jsonify({"error": "Invalid team GPS coordinates."}), 400
+    if witness_count not in (4, 5):
+        return jsonify({"error": "Record anonymous feedback from four or five local witnesses."}), 400
     if preexisting_status not in {"pre_existing", "newly_dumped", "unclear"}:
         return jsonify({"error": "Choose whether the issue was pre-existing, newly dumped, or unclear."}), 400
     with connect_db() as db:
         issue = db.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
         if not issue:
             return jsonify({"error": "Issue not found."}), 404
-        db.execute("UPDATE issues SET field_verified = 1, verified_by = ?, verified_at = ?, verification_latitude = ?, verification_longitude = ?, witness_count = ?, preexisting_status = ?, verification_notes = ?, status = 'Verified' WHERE id = ?", (session["user"]["email"], datetime.now(timezone.utc).isoformat(), check_lat, check_lon, witness_count, preexisting_status, str(data.get("notes", ""))[:500], issue_id))
+        if issue["field_verified"] or issue["status"] != "Reported":
+            return jsonify({"error": "This visit is already recorded."}), 409
+        changed = db.execute("UPDATE issues SET field_verified = 1, verified_by = ?, verified_at = ?, verification_latitude = ?, verification_longitude = ?, witness_count = ?, preexisting_status = ?, verification_notes = ?, status = 'Verified' WHERE id = ? AND status = 'Reported' AND field_verified = 0", (session["user"]["email"], datetime.now(timezone.utc).isoformat(), check_lat, check_lon, witness_count, preexisting_status, str(data.get("notes", ""))[:500], issue_id))
+        if not changed.rowcount:
+            return jsonify({"error": "Someone else verified this report."}), 409
         if session["user"]["role"] == "volunteer":
             db.execute("INSERT OR IGNORE INTO volunteer_rewards (issue_id, volunteer_email, points, created_at) VALUES (?, ?, 25, ?)", (issue_id, session["user"]["email"], datetime.now(timezone.utc).isoformat()))
     log_event(issue_id, "Field verified", f"{session['user']['role'].title()} submitted GPS field verification with {witness_count} anonymous local responses; finding: {preexisting_status}")
@@ -706,10 +755,16 @@ def field_verify(issue_id):
 @app.get("/api/volunteer/rewards")
 @require_role({"admin", "volunteer"})
 def volunteer_rewards():
-    email = request.args.get("email") or session["user"]["email"]
+    email = session["user"]["email"]
     with connect_db() as db:
         rows = [dict(row) for row in db.execute("SELECT * FROM volunteer_rewards WHERE volunteer_email = ? ORDER BY created_at DESC", (email,)).fetchall()]
     return jsonify({"volunteer": email, "points": sum(row["points"] for row in rows), "visits": len(rows), "history": rows})
+
+
+def csv_safe(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 @app.get("/api/issues/export")
@@ -721,13 +776,22 @@ def export_issues():
     writer = csv.writer(output)
     writer.writerow(["id", "title", "category", "location", "severity", "status", "confirmations", "created_at", "priority"])
     for row in rows:
-        writer.writerow([row[key] for key in ("id", "title", "category", "location", "severity", "status", "confirmations", "created_at")] + [score(row)])
+        writer.writerow([csv_safe(row[key]) for key in ("id", "title", "category", "location", "severity", "status", "confirmations", "created_at")] + [score(row)])
     return app.response_class(output.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=civicfix-issues.csv"})
 
 
 @app.post("/api/issues/<int:issue_id>/confirm")
 def confirm_issue(issue_id):
     with connect_db() as db:
+        issue = db.execute("SELECT status FROM issues WHERE id = ?", (issue_id,)).fetchone()
+        if not issue:
+            return jsonify({"error": "Issue not found."}), 404
+        if issue["status"] == "Resolved":
+            return jsonify({"error": "This issue is closed."}), 409
+        browser = session.setdefault("voter", secrets.token_urlsafe(16))
+        inserted = db.execute("INSERT OR IGNORE INTO votes VALUES (?,?)", (issue_id, browser))
+        if not inserted.rowcount:
+            return jsonify({"error": "You already confirmed this report."}), 409
         result = db.execute("UPDATE issues SET confirmations = confirmations + 1 WHERE id = ?", (issue_id,))
         if result.rowcount == 0:
             return jsonify({"error": "Issue not found."}), 404
@@ -738,19 +802,11 @@ def confirm_issue(issue_id):
 
 @app.patch("/api/issues/<int:issue_id>/status")
 def update_status(issue_id):
-    data = request.get_json(silent=True) or {}
-    if data.get("status") not in STATUSES:
-        return jsonify({"error": "Invalid status."}), 400
-    with connect_db() as db:
-        result = db.execute("UPDATE issues SET status = ? WHERE id = ?", (data["status"], issue_id))
-        if result.rowcount == 0:
-            return jsonify({"error": "Issue not found."}), 404
-        issue = db.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
-    log_event(issue_id, data["status"], f"Status changed to {data['status']}")
-    return jsonify(serialize(issue))
+    # Keep the old URL, with the same role and transition rules.
+    return transition_issue(issue_id)
 
 
 if __name__ == "__main__":
     init_db()
     threading.Thread(target=background_summary_worker, daemon=True).start()
-    app.run(debug=True, port=5000)
+    app.run(debug=False, port=5000)

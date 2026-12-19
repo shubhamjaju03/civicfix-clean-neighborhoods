@@ -58,8 +58,9 @@ def test_controlled_volunteer_and_officer_workflow(tmp_path, monkeypatch):
     assert verified.status_code == 200
     assert verified.json["field_verification"]["witness_count"] == 4
     assert verified.json["field_verification"]["verified"] is True
-    api.post(f"/api/issues/{issue_id}/confirm")
-    api.post(f"/api/issues/{issue_id}/confirm")
+    assert api.post(f"/api/issues/{issue_id}/confirm").status_code == 200
+    assert api.post(f"/api/issues/{issue_id}/confirm").status_code == 409
+    assert civicfix.app.test_client().post(f"/api/issues/{issue_id}/confirm").status_code == 200
     forbidden = api.post(f"/api/issues/{issue_id}/transition", json={"status": "In Progress"})
     assert forbidden.status_code == 401
     api.post("/api/auth/logout")
@@ -67,3 +68,36 @@ def test_controlled_volunteer_and_officer_workflow(tmp_path, monkeypatch):
     assert api.post(f"/api/issues/{issue_id}/transition", json={"status": "In Progress"}).status_code == 200
     assert api.post(f"/api/issues/{issue_id}/transition", json={"status": "Resolved"}).status_code == 200
     assert api.get(f"/api/issues/{issue_id}").json["reward_points"] >= 30
+
+
+def test_public_projection_and_status_guards(tmp_path, monkeypatch):
+    api = client(tmp_path, monkeypatch)
+    assert api.get("/api/admin/overview").status_code == 401
+    assert api.patch("/api/issues/3/status", json={"status": "Resolved"}).status_code == 401
+    api.post("/api/auth/login", json={"email": "admin@civicfix.demo", "password": "admin123"})
+    assert api.patch("/api/issues/3/status", json={"status": "Resolved"}).status_code == 409
+    assert api.post("/api/issues/3/transition", json={"status": "Verified"}).status_code == 409
+    assert api.post("/api/issues/3/assign", json={"department": "Roads", "assigned_to": "Team 1"}).json["status"] == "Reported"
+    check = dict(latitude=28, longitude=77, preexisting_status="unclear", witness_count=4, notes="PRIVATE FIELD NOTE")
+    for change in ({"witness_count": 6}, {"latitude": 160}):
+        assert api.post("/api/issues/3/field-verify", json={**check, **change}).status_code == 400
+    assert api.post("/api/issues/3/field-verify", json=check).status_code == 200
+    assert api.post("/api/issues/3/field-verify", json=check).status_code == 409
+    token = api.post("/api/issues/3/qr").json["verification_token"]
+    api.post("/api/auth/logout")
+    for url in ("/api/issues", "/api/issues/3", "/api/public/transparency", "/api/issues/export"):
+        result = api.get(url)
+        assert result.status_code == 200
+        for private in ("reporter_mobile", "0000000000", "reporter_name", "PRIVATE FIELD NOTE", "verified_by", token):
+            assert private not in result.text
+
+
+def test_board_receipt_and_filters(tmp_path, monkeypatch):
+    api = client(tmp_path, monkeypatch)
+    for category in ("Pothole", "Streetlight", "Garbage", "Water", "Drainage", "Safety"):
+        items = api.get("/api/issues?category=" + category).json
+        assert items and all(x["category"] == category for x in items)
+        assert all(sum(x["priority_factors"].values()) == x["priority"] for x in items)
+    assert api.get("/api/issues/1/pdf").data.startswith(b"%PDF")
+    assert api.post("/api/issues/8/confirm").status_code == 409
+    assert civicfix.csv_safe("  =SUM(1)") == "'  =SUM(1)"

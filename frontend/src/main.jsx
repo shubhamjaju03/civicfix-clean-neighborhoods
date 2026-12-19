@@ -1,72 +1,183 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { createRoot } from 'react-dom/client'
-import { AlertTriangle, Award, BarChart3, Camera, CheckCircle2, Download, Globe2, LayoutDashboard, List, LogIn, Map, MapPin, MessageCircle, Moon, Navigation, Plus, ShieldCheck, Sun, Target, ThumbsUp, Wallet, WifiOff, X } from 'lucide-react'
-import 'leaflet/dist/leaflet.css'
-import L from 'leaflet'
-import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet'
+import React, {useEffect, useState, useRef} from 'react'
+import {createRoot} from 'react-dom/client'
+import {CheckCircle2, ChevronRight, CircleAlert, ClipboardList, Clock3,
+  Construction, Droplets, LayoutGrid, Lightbulb, LogIn, Map as MapIcon, MapPin,
+  Menu, Moon, Plus, Search, Sun, ThumbsUp, Trash2, Waves, X} from 'lucide-react'
+import {categories, stages} from './scenario.mjs'
+import {api, changeReport, demo, getBoard, merge, stored, save, reset, sessionUser, ref} from './data'
+import Skyline from './Skyline'
+import {ReportForm, SignIn, Rewards, IssueDetail, Staff, Insights} from './Pages'
 import './styles.css'
-import './map.css'
-import './form.css'
 
-const categories = ['All', 'Pothole', 'Streetlight', 'Garbage', 'Water', 'Drainage', 'Safety']
-const colors = { Pothole: 'orange', Streetlight: 'purple', Garbage: 'green', Water: 'blue', Drainage: 'blue', Safety: 'red' }
-const markerIcon = new L.Icon({ iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png', iconSize: [25, 41], iconAnchor: [12, 41] })
-const coordinatesOf = issue => issue.coordinates?.latitude ? issue.coordinates : (issue.latitude ? { latitude: issue.latitude, longitude: issue.longitude } : null)
-
-function App() {
-  const [issues, setIssues] = useState([]), [filter, setFilter] = useState(() => { const slug = window.location.pathname.startsWith('/issues/') ? window.location.pathname.split('/issues/')[1] : ''; return categories.find(item => item.toLowerCase().replaceAll(' ', '-') === slug) || 'All' })
-  const [showForm, setShowForm] = useState(window.location.pathname === '/report'), [selected, setSelected] = useState(null)
-  const [showRewards, setShowRewards] = useState(window.location.pathname === '/rewards')
-  const [admin, setAdmin] = useState(window.location.pathname === '/operations'), [dark, setDark] = useState(false), [mapMode, setMapMode] = useState(window.location.pathname === '/map'), [user, setUser] = useState(null), [showLogin, setShowLogin] = useState(window.location.pathname === '/sign-in'), [showPublic, setShowPublic] = useState(window.location.pathname === '/public-impact'), [showMission, setShowMission] = useState(window.location.pathname === '/mission-control'), [online, setOnline] = useState(navigator.onLine)
-  const [overview, setOverview] = useState(null), [toast, setToast] = useState('')
-  const [route, setRoute] = useState(window.location.pathname)
-  const [form, setForm] = useState({ title: '', description: '', category: 'Pothole', location: '', latitude: '', longitude: '', reporter_name: '', reporter_mobile: '', severity: 3 })
-
-  const load = () => fetch(`/api/issues${filter === 'All' ? '' : `?category=${filter}`}`).then(r => r.json()).then(setIssues)
-  useEffect(load, [filter])
-  useEffect(() => { const onPop = () => setRoute(window.location.pathname); addEventListener('popstate', onPop); return () => removeEventListener('popstate', onPop) }, [])
-  useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js') }, [])
-  useEffect(() => { const saved = JSON.parse(localStorage.getItem('civicfix_session') || 'null'); if (saved?.expiresAt > Date.now()) setUser(saved.user); else localStorage.removeItem('civicfix_session'); fetch('/api/auth/me').then(r => r.json()).then(serverUser => { if (serverUser) setUser(serverUser) }).catch(() => {}); const up = () => setOnline(true), down = () => setOnline(false); addEventListener('online', up); addEventListener('offline', down); return () => { removeEventListener('online', up); removeEventListener('offline', down) } }, [])
-  useEffect(() => { if (admin) fetch('/api/admin/overview').then(r => r.json()).then(setOverview) }, [admin, issues])
-  const change = e => setForm({ ...form, [e.target.name]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'file' ? e.target.files[0] : e.target.value })
-  const locate = () => navigator.geolocation?.getCurrentPosition(position => { setForm(previous => ({ ...previous, latitude: position.coords.latitude, longitude: position.coords.longitude, location: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}` })); notify('GPS location captured and locked.') }, () => notify('Location permission is required to submit a report.'))
-  const notify = message => { setToast(message); setTimeout(() => setToast(''), 2800) }
-  const navigate = path => { window.history.pushState({}, '', path); setRoute(path); setShowForm(path === '/report'); setShowLogin(path === '/sign-in'); setShowRewards(path === '/rewards'); setShowPublic(path === '/public-impact'); setShowMission(path === '/mission-control'); setAdmin(path === '/operations') }
-  const submit = async e => { e.preventDefault(); if (!form.latitude || !form.longitude) { notify('Capture GPS location before submitting.'); return } const body = form.media ? Object.entries(form).reduce((fd, [key, value]) => { if (value !== null && value !== undefined) fd.append(key, value); return fd }, new FormData()) : JSON.stringify(form); const r = await fetch('/api/issues', { method: 'POST', ...(form.media ? {} : { headers: { 'Content-Type': 'application/json' } }), body }); if (r.ok) { const data = await r.json(); setShowForm(false); setForm({ title: '', description: '', category: 'Pothole', location: '', latitude: '', longitude: '', reporter_name: '', reporter_mobile: '', severity: 3 }); load(); notify(data.possible_duplicates?.length ? 'Report submitted — we found a similar issue.' : 'Report submitted successfully.') } }
-  const confirm = async id => { await fetch(`/api/issues/${id}/confirm`, { method: 'POST' }); load(); notify('Thanks for confirming this issue.') }
-  const exportCsv = () => { window.open('/api/issues/export', '_blank'); notify('Complaint report export started.') }
-  const logout = async () => { await fetch('/api/auth/logout', { method: 'POST' }); localStorage.removeItem('civicfix_session'); setUser(null); navigate('/'); notify('Signed out.') }
-
-  return <div className={dark ? 'app dark' : 'app'}>
-    <header><div className="brand" onClick={() => navigate('/')} role="button" tabIndex="0"><ShieldCheck size={28} /><span>Civic<span>Fix</span></span></div><nav>{!online && <span className="offline-pill"><WifiOff size={14} /> Offline draft mode</span>}<button className="nav" onClick={() => navigate('/mission-control')} title="Open mission control" aria-label="Open mission control"><Target size={16} /> Mission control</button><button className="nav" onClick={() => navigate('/public-impact')} title="Open public impact" aria-label="Open public impact"><Globe2 size={16} /> Public impact</button><button className="nav" onClick={() => navigate('/rewards')} title="Open rewards" aria-label="Open rewards"><Wallet size={16} /> Rewards</button>{user ? <><button className={admin ? 'nav active' : 'nav'} onClick={() => navigate('/operations')} title="Open operations dashboard" aria-label="Open operations dashboard">{admin ? <List size={16} /> : <LayoutDashboard size={16} />} {admin ? 'Citizen view' : user.role.replaceAll('_', ' ')}</button><button className="nav" onClick={logout} title="Sign out" aria-label="Sign out">Sign out</button></> : <button className="nav" onClick={() => navigate('/sign-in')} title="Sign in to operations" aria-label="Sign in to operations"><LogIn size={16} /> Sign in</button>}<button className="icon-button" onClick={() => setDark(!dark)} title={dark ? 'Use light theme' : 'Use dark theme'} aria-label="Toggle theme">{dark ? <Sun size={18} /> : <Moon size={18} />}</button><button className="primary report-cta" onClick={() => navigate('/report')} title="Report an issue" aria-label="Report an issue"><Plus size={18} /> Report an issue</button></nav></header>
-    <main>{admin ? <RoleDashboard user={user} overview={overview} issues={issues} exportCsv={exportCsv} /> : <>
-      <section className="hero"><div><p className="eyebrow">COMMUNITY ACTION HUB</p><h1>Make your neighborhood<br /><em>better, together.</em></h1><p className="sub">Report local problems, confirm what matters, and help your community focus on the fixes that make the biggest difference.</p><button className="hero-button" onClick={() => navigate('/report')}>Report a problem <span>→</span></button></div><div className="hero-art"><div className="sun" /><div className="hill hill-one" /><div className="hill hill-two" /><div className="road" /><MapPin className="pin" size={42} /></div></section>
-      <section className="section-head"><div><p className="eyebrow">LIVE BOARD</p><h2>Community issues</h2></div><div className="view-actions"><button className="small-button" onClick={() => navigate(mapMode ? '/' : '/map')} title={mapMode ? 'Show list view' : 'Show map view'}>{mapMode ? <List size={15} /> : <Map size={15} />} {mapMode ? 'List' : 'Map'} view</button><div className="filters">{categories.map(c => <button className={filter === c ? 'filter active' : 'filter'} onClick={() => { setFilter(c); navigate(c === 'All' ? '/' : `/issues/${c.toLowerCase().replaceAll(' ', '-')}`) }} key={c}>{c}</button>)}</div></div></section>
-      <div className="stats"><div><strong>{issues.length}</strong><span>open reports</span></div><div><strong>{issues.filter(i => i.status === 'In Progress').length}</strong><span>in progress</span></div><div><strong>{issues.reduce((sum, i) => sum + i.confirmations, 0)}</strong><span>community confirmations</span></div></div>
-      {(route === '/map' || mapMode) ? <RealMap issues={issues} open={setSelected} /> : <section className="grid">{issues.map(issue => <IssueCard key={issue.id} issue={issue} confirm={confirm} open={() => setSelected(issue)} />)}</section>}
-    </>}</main>
-    {selected && <IssueDetail issue={selected} close={() => setSelected(null)} confirm={confirm} notify={notify} />}
-    {showForm && <ReportForm form={form} change={change} setMedia={file => setForm(previous => ({ ...previous, media: file }))} locate={locate} submit={submit} close={() => navigate('/')} />}
-    {showRewards && <Rewards close={() => navigate('/')} notify={notify} />}
-    {showLogin && <Login close={() => navigate('/')} onLogin={u => { localStorage.setItem('civicfix_session', JSON.stringify({ user: u, expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 })); setUser(u); navigate('/operations'); notify(`Signed in as ${u.role}.`) }} />}
-    {showPublic && <Transparency close={() => navigate('/')} />}
-    {showMission && <MissionControl close={() => navigate('/')} />}
-    {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
+const MapBoard = React.lazy(()=>import('./MapBoard'))
+class MapFallback extends React.Component {
+  state={failed:false}
+  static getDerivedStateFromError(){return {failed:true}}
+  render(){return this.state.failed?<div className="empty">Map unavailable. <a className="outline" href="/">Show reports</a></div>:this.props.children}
+}
+const icons = {Pothole:Construction, Garbage:Trash2, Streetlight:Lightbulb, Water:Droplets, Drainage:Waves, Safety:CircleAlert}
+const pages = {'/':'Issue board','/map':'Map','/mission-control':'Mission control','/public-impact':'Public impact',
+  '/report':'Report an issue','/rewards':'Rewards','/sign-in':'Sign in','/operations':'Operations'}
+const headerLinks = ['/','/mission-control','/public-impact','/rewards']
+const categoryPath = c=>c==='All'?'/':'/issues/'+c.toLowerCase()
+function current(){return location.pathname+location.search}
+function App(){
+  const [url,setURL]=useState(current)
+  const [items,setItems]=useState(null)
+  const [user,setUser]=useState(undefined)
+  const [error,setError]=useState('')
+  const [reload,retry]=useState(0)
+  const [dark,setDark]=useState(()=>stored('cf-dark',false))
+  const [menu,setMenu]=useState(false)
+  const [notice,notify]=useState('')
+  const [pending,setPending]=useState(false)
+  const [offline,setOffline]=useState(!navigator.onLine)
+  const timer=useRef(null)
+  function toast(msg){clearTimeout(timer.current);notify(msg);timer.current=setTimeout(()=>notify(''),3400)}
+  const page = new URL(url,location.origin)
+  const path = page.pathname.replace(/\/+$/,'')||'/'
+  const map=path==='/map'
+  const params=page.searchParams
+  const category=categories.find(c=>categoryPath(c)===path || (map && c===params.get('category'))) || 'All'
+  const board=path==='/'||map||category!=='All'
+  const issueId=path.match(/^\/issues\/(\d+)$/)?.[1]
+  const selected=items?.find(i=>String(i.id)===issueId)
+  const title = pages[path]|| (selected?.title ?? (board?category+' reports':issueId?'Report':'Page unavailable'))
+  useEffect(()=>{document.title=title+' | CivicFix'},[title])
+  useEffect(()=>{
+    function pop(){setURL(current());setMenu(false)}
+    function network(){setOffline(!navigator.onLine)}
+    function sync(){retry(v=>v+1)}
+    function keyboard(e){if(e.key==='Escape')setMenu(false)}
+    const events={popstate:pop,online:network,offline:network,storage:sync,keydown:keyboard}
+    Object.entries(events).forEach(([name,fn])=>addEventListener(name,fn))
+    return ()=>Object.entries(events).forEach(([name,fn])=>removeEventListener(name,fn))
+  },[])
+  useEffect(()=>{
+    if('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(()=>{})
+  },[])
+  useEffect(()=>{
+    let live=true
+    setError('')
+    getBoard().then(list=>{if(live)setItems(list)}).catch(()=>{if(live)setError('The board could not load. Check your connection and try again.')})
+    sessionUser().then(u=>{if(live)setUser(u)}).catch(()=>{if(live)setUser(null)})
+    return ()=>{live=false}
+  },[reload,offline])
+  useEffect(()=>{
+    if(!user)return
+    const timeout=setTimeout(()=>setUser(null),Math.max(0,(stored('cf-session')?.expires??Date.now()+604800000)-Date.now()))
+    return ()=>clearTimeout(timeout)
+  },[user])
+  function go(to,replace=false,stay=false){
+    if(to!==current()){
+      history[replace?'replaceState':'pushState']({from:replace?history.state?.from:current()},'',to)
+      setURL(to)
+    }
+    setMenu(false)
+    if(!stay){window.scrollTo(0,0); document.getElementById('main')?.focus({preventScroll:true})}
+  }
+  const link=(to,stay=false)=>({href:to,onClick:e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();go(to,false,stay)}}})
+  function back(){
+    if(history.state?.from && history.state.from!=='/sign-in' && history.state.from!=='/report') history.back()
+    else go('/',true)
+  }
+  async function run(fn){
+    if(pending)return
+    setPending(true)
+    try{await fn()}catch(e){toast(e.message||'Please try again.')}finally{setPending(false)}
+  }
+  function accept(row){setItems(merge(items,row))}
+  function update(item,action,payload={},done){
+    return run(async()=>{
+      const row=await changeReport(item,action,payload,user)
+      accept(row)
+      done?.()
+      toast(({confirm:'Confirmation recorded.',comments:'Update added.',transition:'Status updated.','field-verify':'Field visit recorded.'})[action])
+    })
+  }
+  function signIn(u){
+    if(demo) save('cf-session',{user:u,expires:Date.now()+604800000})
+    setUser(u);go('/operations',true);toast('Welcome, '+u.name+'.')
+  }
+  async function logout(){
+    if(!demo)await api('auth/logout',{})
+    save('cf-session',null);setUser(null);go('/',true);toast('Signed out.')
+  }
+  const props={items:items||[],user,go,link,back,toast,pending,update,run,accept}
+  const busy=!items||user===undefined
+  const needsData=board||issueId||path==='/operations'||path==='/report'
+  let content
+  if(needsData&&error) content=<section className="empty" role="alert"><p>{error}</p><button className="solid" onClick={()=>retry(v=>v+1)}>Try again</button></section>
+  else if(needsData&&busy) content=<div className="empty" role="status">Loading neighborhood…</div>
+  else if(board)content=<Board {...props} {...{category,map,params}} />
+  else if(selected)content=<IssueDetail key={selected.id} issue={selected} {...props}/>
+  else if(path==='/report')content=<ReportForm {...props}/>
+  else if(path==='/operations' && user)content=<Staff {...props} logout={()=>run(logout)}/>
+  else if(path==='/sign-in'||path==='/operations')content=<SignIn {...props} signIn={signIn}/>
+  else if(path==='/rewards')content=<Rewards {...props}/>
+  else if(['/mission-control','/public-impact'].includes(path))content=<Insights key={path} mission={path==='/mission-control'} {...props}/>
+  else content=<section className="empty"><h1>{issueId?'Report unavailable':'Page not found'}</h1><p>This link may belong to a different demo session.</p><a className="solid" {...link('/')}>Return to the board</a></section>
+  return <div className={'app'+(dark?' dark':'')}>
+    <a className="skip" href="#main">Skip to content</a>
+    <header><div className="wrap headerInner">
+      <a className="brand" {...link('/')} aria-label="CivicFix home"><img src="/favicon.svg" width="36" height="36" alt=""/><span>Civic<b>Fix</b></span></a>
+      <nav id="navigation" className={menu?'expanded':''}>{headerLinks.map(p=><a key={p} {...link(p)} aria-current={(p==='/'?board||issueId:p===path)?'page':undefined}>{pages[p]}</a>)}
+        {user&&<button onClick={()=>run(logout)}>Sign out</button>}</nav>
+      <div className="actions"><button className="icon" aria-label="Toggle theme" title={dark?'Light mode':'Dark mode'} onClick={()=>{setDark(!dark);save('cf-dark',!dark)}}>{dark?<Sun/>:<Moon/>}</button>
+        <a className="outline" {...link(user?'/operations':'/sign-in')}><LogIn/>{user?'Operations':'Sign in'}</a>
+        <button className="icon hamburger" title="Menu" aria-label="Menu" aria-expanded={menu} aria-controls="navigation" onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button>
+      </div>
+    </div></header>
+    {offline&&<p className="offline">Offline · You can save a report draft on this device.</p>}
+    <main className="wrap" tabIndex="-1" id="main">{content}</main>
+    <footer className="wrap"><span>CivicFix &nbsp; / &nbsp; Demonstration data only</span>{demo&&<button onClick={()=>{if(window.confirm('Clear reports, points, drafts and sign-in on this device?'))reset()}}>Reset demo</button>}</footer>
+    {notice&&<div className="toast" role="status">{notice}</div>}
   </div>
 }
 
-function RealMap({ issues, open }) { return <div className="real-map"><MapContainer center={[28.6139, 77.2090]} zoom={12} scrollWheelZoom><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />{issues.map((issue, index) => { const coordinates = coordinatesOf(issue); return <Marker key={issue.id} position={coordinates ? [coordinates.latitude, coordinates.longitude] : [28.6139 + (index % 4) * .01, 77.209 + (index % 5) * .012]} icon={markerIcon}><Popup><b>{issue.title}</b><br />{issue.category}<br /><button onClick={() => open(issue)}>View report</button>{coordinates && <a className="navigate-link" href={`https://www.google.com/maps/dir/?api=1&destination=${coordinates.latitude},${coordinates.longitude}`} target="_blank" rel="noreferrer"><Navigation size={13} /> Navigate</a>}</Popup></Marker>})}</MapContainer></div> }
-
-function IssueCard({ issue, confirm, open }) { return <article className="card" onClick={open}><div className="card-top"><span className={`tag ${colors[issue.category] || 'blue'}`}>{issue.category}</span><span className="priority">Priority {issue.priority}</span></div><h3>{issue.title}</h3><p>{issue.description}</p><div className="meta"><span><MapPin size={15} />{issue.location}</span><span className={`status ${issue.status.toLowerCase().replaceAll(' ', '-')}`}>{issue.status}</span></div><div className="card-bottom"><span className="score"><b>{issue.priority}</b> priority score</span><button className="confirm" onClick={e => { e.stopPropagation(); confirm(issue.id) }}><ThumbsUp size={15} /> {issue.confirmations} confirm</button></div></article> }
-
-function IssueDetail({ issue, close, confirm, notify }) { const [comment, setComment] = useState(''); const add = async e => { e.preventDefault(); if (!comment.trim()) return; await fetch(`/api/issues/${issue.id}/comments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: comment }) }); setComment(''); notify('Update added to the issue.'); }; const coordinates = coordinatesOf(issue); const navigate = coordinates ? `https://www.google.com/maps/dir/?api=1&destination=${coordinates.latitude},${coordinates.longitude}` : null; return <div className="overlay"><div className="modal detail"><button className="close" onClick={close}><X /></button><span className={`tag ${colors[issue.category] || 'blue'}`}>{issue.category}</span><h2>{issue.title}</h2><p>{issue.description}</p>{navigate && <a className="navigate-button" href={navigate} target="_blank" rel="noreferrer"><Navigation size={17} /> Navigate to issue</a>}<div className="detail-score"><strong>{issue.priority}</strong><span>priority score</span><small>Severity {issue.priority_factors?.severity || issue.severity || 0} + confirmations {issue.priority_factors?.confirmations || issue.confirmations || 0}</small></div><h3><span className="clock-dot">●</span> Timeline</h3><div className="timeline">{(issue.timeline || []).map((event, i) => <div key={i}><b>{event.action}</b><span>{event.detail}</span></div>)}</div><h3><MessageCircle size={18} /> Community updates</h3>{(issue.comments || []).map(c => <p className="comment" key={c.id}><b>{c.author}</b> {c.body}</p>)}<form className="comment-form" onSubmit={add}><input value={comment} onChange={e => setComment(e.target.value)} placeholder="Add a helpful update..." /><button className="confirm">Post</button></form><button className="primary full" onClick={() => confirm(issue.id)}>Confirm this issue <ThumbsUp size={16} /></button></div></div> }
-function ReportForm({ form, change, setMedia, locate, submit, close }) { const [cameraOpen, setCameraOpen] = useState(false); return <div className="overlay"><form className="modal" onSubmit={submit}><button type="button" className="close" onClick={close}><X /></button><p className="eyebrow">NEW MOBILE REPORT</p><h2>What needs fixing?</h2><label>Reporter name<input name="reporter_name" value={form.reporter_name} onChange={change} placeholder="Your name" required /></label><label>Mobile number<input name="reporter_mobile" type="tel" value={form.reporter_mobile} onChange={change} placeholder="e.g. 9876543210" required /></label><p className="form-note">We may contact you if the coordinator needs more details.</p><label>Short title<input name="title" value={form.title} onChange={change} placeholder="e.g. Pothole near Gate 2" required /></label><label>Category<select name="category" value={form.category} onChange={change}>{categories.slice(1).map(c => <option key={c}>{c}</option>)}</select></label><label>GPS location<div className="location-input"><input name="location" value={form.location} placeholder="GPS location required" readOnly required /><button type="button" className="small-button" onClick={locate}><MapPin size={15} /> Capture GPS</button></div></label><label>What is happening?<textarea name="description" value={form.description} onChange={change} placeholder="Describe the issue briefly" required /></label><label>Severity <span className="range-value">{form.severity}/5</span><input type="range" name="severity" min="1" max="5" value={form.severity} onChange={change} /></label><div className="camera-box"><div><Camera size={19} /><b>Live evidence photo</b></div><span>{form.media ? 'Photo captured' : 'Gallery uploads are disabled'}</span><button type="button" className="primary camera-button" onClick={() => setCameraOpen(true)}><Camera size={16} /> Open camera</button></div>{cameraOpen && <CameraCapture onCapture={file => { setMedia(file); setCameraOpen(false) }} close={() => setCameraOpen(false)} />}<button className="primary full" type="submit">Submit report <CheckCircle2 size={17} /></button></form></div> }
-function CameraCapture({ onCapture, close }) { const videoRef = useRef(null); const streamRef = useRef(null); const [error, setError] = useState(''); useEffect(() => { navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then(stream => { streamRef.current = stream; if (videoRef.current) videoRef.current.srcObject = stream }).catch(() => setError('Camera permission is required for live evidence.')); return () => streamRef.current?.getTracks().forEach(track => track.stop()) }, []); const capture = () => { const video = videoRef.current; if (!video) return; const canvas = document.createElement('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight; canvas.getContext('2d').drawImage(video, 0, 0); canvas.toBlob(blob => onCapture(new File([blob], `civicfix-${Date.now()}.jpg`, { type: 'image/jpeg' })), 'image/jpeg', .9) }; return <div className="camera-overlay" role="dialog" aria-label="Live camera capture"><div className="camera-modal">{error ? <p>{error}</p> : <video ref={videoRef} autoPlay playsInline aria-label="Live camera preview" />}<div><button type="button" className="small-button" onClick={close} aria-label="Cancel camera">Cancel</button><button type="button" className="primary" onClick={capture} aria-label="Capture photo"><Camera size={17} /> Capture</button></div></div></div> }
-function Rewards({ close, notify }) { const [mobile, setMobile] = useState(''), [name, setName] = useState(''), [wallet, setWallet] = useState(null), [points, setPoints] = useState(100); const lookup = async e => { e.preventDefault(); const response = await fetch(`/api/rewards?mobile=${encodeURIComponent(mobile)}`); setWallet(await response.json()) }; const redeem = async () => { const response = await fetch('/api/rewards/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile, name, points }) }); const data = await response.json(); notify(data.status || data.error); if (response.ok) lookup({ preventDefault: () => {} }) }; return <div className="overlay"><div className="modal rewards"><button className="close" onClick={close}><X /></button><p className="eyebrow">CIVICREWARDS</p><h2>Report. Improve. Earn.</h2><p className="sub">Check your points using the mobile number from your reports. Every 100 points can be redeemed for ₹10.</p><form onSubmit={lookup}><label>Mobile number<input value={mobile} onChange={e => setMobile(e.target.value)} placeholder="9876543210" required /></label><button className="primary full" type="submit">Check my wallet <Wallet size={16} /></button></form>{wallet && <div className="wallet-box"><Award size={28} /><div><strong>{wallet.available_inr ? `₹${wallet.available_inr}` : '₹0'}</strong><span>{wallet.available_points} points available · {wallet.badge}</span></div>{wallet.available_points >= 100 && <><input aria-label="points to redeem" type="number" min="100" step="10" value={points} onChange={e => setPoints(Number(e.target.value))} /><button className="confirm" onClick={redeem}>Redeem</button></>}</div>}</div></div> }
-function Admin({ overview, issues, exportCsv }) { return <RoleDashboard user={{ role: 'admin' }} overview={overview} issues={issues} exportCsv={exportCsv} /> }
-function RoleDashboard({ user, overview, issues, exportCsv }) { const role = user?.role || 'admin'; const title = role === 'volunteer' ? 'Field visits & evidence' : role === 'finance_officer' ? 'Rewards & budget control' : role === 'moderator' ? 'Trust and moderation queue' : role === 'auditor' ? 'Read-only audit center' : role === 'department_manager' ? 'Department operations' : 'City operations center'; return <><section className="admin-hero"><div><p className="eyebrow">{String(role).replaceAll('_', ' ').toUpperCase()}</p><h1>{title}</h1><p className="sub">Controlled workflows, evidence, SLA monitoring, and transparent decisions.</p></div><BarChart3 size={88} /></section><div className="stats admin-stats"><div><strong>{overview?.total || issues.length}</strong><span>total reports</span></div><div><strong>{overview?.resolution_rate || 0}%</strong><span>resolution rate</span></div><div><strong>{overview?.sla_breaches || 0}</strong><span>SLA breaches</span></div></div><section className="admin-grid"><div className="admin-card"><h3>Role controls</h3><p className="form-note">Your access is restricted by role. Every action is timestamped and auditable.</p><div className="location-row"><span>Queue access</span><b>{role === 'auditor' ? 'Read only' : 'Assigned work'}</b></div><div className="location-row"><span>Evidence edits</span><b>Versioned only</b></div><div className="location-row"><span>Reward approval</span><b>{role === 'finance_officer' || role === 'admin' ? 'Enabled' : 'Restricted'}</b></div></div><div className="admin-card"><h3>Priority queue</h3>{issues.slice(0, 5).map(item => <div className="location-row" key={item.id}><MapPin size={16} /><span>{item.title}</span><b>{item.priority}</b></div>)}<button className="primary export" onClick={exportCsv}><Download size={16} /> Export controlled report</button></div></section></> }
-function Login({ close, onLogin }) { const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState(''); const submit = async e => { e.preventDefault(); const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) }); const data = await r.json(); if (r.ok) onLogin(data); else setError(data.error) }; return <div className="overlay"><form className="modal" onSubmit={submit}><button type="button" className="close" onClick={close} title="Close sign-in" aria-label="Close sign-in"><X /></button><p className="eyebrow">CONTROLLED ACCESS</p><h2>Operations sign-in</h2><label>Email<input value={email} onChange={e => setEmail(e.target.value)} placeholder="Enter your email" autoComplete="username" /></label><label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" /></label>{error && <p className="form-note">{error}</p>}<button className="primary full" type="submit" title="Sign in to operations"><LogIn size={16} /> Sign in</button><p className="form-note">Your operations session remains active for 7 days. Citizen reporting never requires an account.</p></form></div> }
-function Transparency({ close }) { const [data, setData] = useState(null); useEffect(() => { fetch('/api/public/transparency').then(r => r.json()).then(setData) }, []); return <div className="overlay"><div className="modal"><button className="close" onClick={close}><X /></button><p className="eyebrow">PUBLIC IMPACT</p><h2>Our neighborhood, improving.</h2><div className="stats"><div><strong>{data?.total || 0}</strong><span>reports</span></div><div><strong>{data?.resolved || 0}</strong><span>resolved</span></div></div><div className="detail-score"><strong>{data?.cleanliness_score || 0}</strong><span>neighborhood health score</span></div><p className="form-note">Personal contact details and private verification notes are never shown here.</p></div></div> }
-function MissionControl({ close }) { const [mission, setMission] = useState(null); useEffect(() => { fetch('/api/demo/mission').then(r => r.json()).then(setMission) }, []); return <div className="overlay"><div className="modal mission-modal"><button className="close" onClick={close}><X /></button><p className="eyebrow">CLEAN CITY MISSION CONTROL</p><h2>{mission?.country || 'India'} → {mission?.state || 'State'} → {mission?.city || 'City'}</h2><p className="sub">Dummy command-center data for a presentation-ready clean neighborhood mission.</p><div className="ward-grid">{(mission?.wards || []).map(ward => <div className="ward-card" key={ward.id}><div><b>{ward.name}</b><span>{ward.id}</span></div><strong>{ward.score}</strong><small>{ward.open} open · {ward.volunteers} volunteers · {ward.rate}% resolved</small></div>)}</div><h3><AlertTriangle size={18} /> Critical alerts</h3>{(mission?.critical_alerts || []).map(alert => <p className="alert-row" key={alert}>{alert}</p>)}<h3>Prevention recommendations</h3>{(mission?.prevention || []).map(item => <div className="prevention-row" key={item.location}><b>{item.location}</b><span>{item.pattern}</span><small>{item.recommendation}</small></div>)}</div></div> }
-
-createRoot(document.getElementById('root')).render(<App />)
+function Board({category,map,params,items,link,go,update,pending}){
+  const search=params.get('q')||''
+  const status=params.get('status')||''
+  const sort=params.get('sort')||'Recent'
+  function address(c=category,asMap=map,changes={}){
+    const query=new URLSearchParams(params)
+    for(const [key,value] of Object.entries({...changes,category:asMap&&c!=='All'?c:''})) value?query.set(key,value):query.delete(key)
+    return (asMap?'/map':categoryPath(c))+(query.size?'?'+query:'')
+  }
+  const filtered=items.filter(i=>(category==='All'||category===i.category)&&(!status||i.status===status)&&
+    [i.title,i.location,i.category,i.department,ref(i)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a,b)=>sort==='Priority'?b.priority-a.priority:sort==='Confirmed'?b.confirmations-a.confirmations:Date.parse(b.created_at)-Date.parse(a.created_at))
+  const count=s=>items.filter(i=>i.status===s).length
+  const metrics=[[ClipboardList,items.length-count('Resolved'),'Open reports'],[Clock3,count('In Progress'),'In progress'],[CheckCircle2,count('Resolved'),'Resolved'],[ThumbsUp,items.reduce((n,x)=>n+x.confirmations,0),'Confirmations']]
+  return <>
+    <section className="hero"><Skyline/><div className="intro">
+      <span className="eyebrow"><MapPin/>Nivora City &nbsp;·&nbsp; Demo</span>
+      <h1>Cleaner streets.<br/><em>Better together.</em></h1>
+      <p>Report a problem, follow the repair and see what’s changing in your neighborhood.</p>
+      <a className="solid" {...link('/report')}><Plus/>Report an issue</a>
+    </div></section>
+    <section className="stats" aria-label="City totals">{metrics.map(([Icon,n,label])=><div key={label}><i><Icon/></i><div><strong>{n}</strong><span>{label}</span></div></div>)}</section>
+    <section className="board"><div className="row spread"><h2>Community issues</h2>
+      <div className="switch"><a className={!map?'chosen':''} {...link(address(category,false),true)} title="List view"><LayoutGrid/>List</a><a className={map?'chosen':''} {...link(address(category,true),true)} title="Map view"><MapIcon/>Map</a></div>
+    </div>
+    <div className="toolbar"><div className="search"><Search/><input type="search" aria-label="Search reports" placeholder="Search by issue, place or ID" value={search} onChange={e=>go(address(category,map,{q:e.target.value}),true,true)}/></div>
+      <select aria-label="Status" value={status} onChange={e=>go(address(category,map,{status:e.target.value}),false,true)}><option value="">All statuses</option>{stages.map(s=><option key={s}>{s}</option>)}</select>
+      <select aria-label="Sort reports" value={sort} onChange={e=>go(address(category,map,{sort:e.target.value}),false,true)}><option value="Recent">Most recent</option><option value="Priority">Top priority</option><option value="Confirmed">Most confirmed</option></select>
+    </div>
+    <div className="filters">{['All',...categories].map(c=>{const Icon=icons[c];return <a key={c} {...link(address(c),true)} title={c+' reports'} aria-current={category===c?'page':undefined}>{Icon&&<Icon/>}{c}</a>})}</div>
+    {!filtered.length?<div className="empty"><Search/><h3>No matching reports</h3><p>Try a different issue, place or status.</p><a className="outline" {...link(map?'/map':'/',true)}>Clear filters</a></div>:
+      map?<MapFallback><React.Suspense fallback={<p>Loading map…</p>}><MapBoard items={filtered} link={link}/></React.Suspense></MapFallback>:
+      <div className="cards">{filtered.map(i=>{
+        const Icon=icons[i.category]||MapPin
+        return <article key={i.id} className={'panel card '+i.category}>
+          <div className="row spread"><span className="row category"><i><Icon/></i>{i.category}</span><span className={'badge '+i.status.split(' ')[0]}>{i.status}</span></div>
+          <h3><a {...link('/issues/'+i.id)}>{i.title}<ChevronRight/></a></h3>
+          <p className="row"><MapPin/>{i.location}</p>
+          <div className="row spread cardEnd"><span title="Severity + confirmations + age">Priority <b>{i.priority}</b></span>
+          <button disabled={pending||i.confirmed||i.status==='Resolved'} onClick={()=>update(i,'confirm')}><ThumbsUp/>{i.confirmations} {i.confirmed||i.status==='Resolved'?'confirmed':'Confirm'}</button></div>
+        </article>
+      })}</div>}
+    </section>
+  </>
+}
+createRoot(document.getElementById('root')).render(<App/>)

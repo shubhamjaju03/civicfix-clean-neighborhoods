@@ -9,3 +9,5 @@ frontend/dist/
 .venv/
 .venv-workers/
 .wrangler/
+tmp/pdfs/
+output/pdf/
